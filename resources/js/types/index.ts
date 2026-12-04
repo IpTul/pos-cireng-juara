@@ -43,6 +43,7 @@ export interface PackVariant {
 }
 
 export interface PackCartItem {
+  lineId?: string;
   pack: Pack;
   quantity: number;
   variants: PackVariant[];

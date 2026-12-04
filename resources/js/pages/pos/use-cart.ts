@@ -18,6 +18,10 @@ function loadCartFromStorage(): CartState {
     if (stored) {
       const parsed = JSON.parse(stored);
       if (Array.isArray(parsed?.items) && Array.isArray(parsed?.addons)) {
+        // Keranjang lama belum punya lineId pada baris paket
+        parsed.items = parsed.items.map((i: any) =>
+          'pack' in i && !i.lineId ? { ...i, lineId: newLineId() } : i,
+        );
         return parsed;
       }
     }
@@ -25,6 +29,10 @@ function loadCartFromStorage(): CartState {
     console.error('Failed to load cart from localStorage', e);
   }
   return { items: [], addons: [] };
+}
+
+function newLineId(): string {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 function clearCartStorage() {
@@ -54,6 +62,7 @@ interface CartItemWithFree extends CartItem {
 }
 
 interface PackCartItemWithFree extends PackCartItem {
+  lineId: string;
   variants: PackVariant[];
   freeQuantity: number;
   totalQuantity: number;
@@ -69,10 +78,10 @@ type CartAction =
   | { type: 'ADD_PRODUCT'; product: Product }
   | { type: 'ADD_PACK'; pack: Pack; variants: PackVariant[] }
   | { type: 'REMOVE_PRODUCT'; productId: number }
-  | { type: 'REMOVE_PACK'; packId: number }
+  | { type: 'REMOVE_PACK'; lineId: string }
   | { type: 'SET_QTY_PRODUCT'; productId: number; quantity: number }
-  | { type: 'SET_QTY_PACK'; packId: number; quantity: number }
-  | { type: 'SET_PACK_VARIANTS'; packId: number; variants: PackVariant[] }
+  | { type: 'SET_QTY_PACK'; lineId: string; quantity: number }
+  | { type: 'SET_PACK_VARIANTS'; lineId: string; variants: PackVariant[] }
   | { type: 'SET_FREE_ITEMS'; freeItems: FreeItemSelection[] }
   | { type: 'ADD_ADDON'; addon: Addon }
   | { type: 'REMOVE_ADDON'; addonId: number }
@@ -87,6 +96,45 @@ function isPackCartItem(
   item: CartItemUnion,
 ): item is PackCartItem & { variants: PackVariant[] } {
   return 'pack' in item && 'variants' in item;
+}
+
+// Isi paket sama persis (produk & jumlah), urutan tidak berpengaruh
+function sameVariants(a: PackVariant[], b: PackVariant[]): boolean {
+  const key = (vs: PackVariant[]) =>
+    vs
+      .filter((v) => v.quantity > 0)
+      .map((v) => `${v.product_id}:${v.quantity}`)
+      .sort()
+      .join('|');
+  return key(a) === key(b);
+}
+
+// Cek stok untuk SEMUA baris paket sekaligus (beberapa baris bisa memakai
+// produk yang sama). Mengembalikan pesan error, atau null kalau cukup.
+function checkPackStock(
+  items: (CartItemWithFree | PackCartItemWithFree)[],
+): string | null {
+  const required = new Map<number, { need: number; product: Product }>();
+  for (const i of items) {
+    if (!isPackCartItem(i)) continue;
+    for (const v of i.variants) {
+      const product =
+        i.pack.pack_items?.find((pi) => pi.product_id === v.product_id)
+          ?.product ?? v.product;
+      if (!product) continue;
+      const prev = required.get(v.product_id);
+      required.set(v.product_id, {
+        product,
+        need: (prev?.need ?? 0) + v.quantity * i.quantity,
+      });
+    }
+  }
+  for (const { need, product } of required.values()) {
+    if (product.stock < need) {
+      return `Stok "${product.name}" tidak mencukupi (butuh ${need}, tersisa ${product.stock})`;
+    }
+  }
+  return null;
 }
 
 function getGlobalFreeQuantity(
@@ -154,69 +202,48 @@ function cartReducer(state: CartState, action: CartAction): CartState {
     }
 
     case 'ADD_PACK': {
+      const variants = action.variants || [];
+      if (variants.length === 0) {
+        toast.error('Silakan pilih varian produk untuk paket ini');
+        return state;
+      }
+      if (
+        variants.reduce((s, v) => s + v.quantity, 0) > action.pack.max_items
+      ) {
+        toast.error(`Maksimal ${action.pack.max_items} item untuk paket ini`);
+        return state;
+      }
+
+      // Isi sama persis dengan baris yang sudah ada -> tambah jumlah.
+      // Isi berbeda -> baris paket baru (varian sendiri).
       const existing = state.items.find(
         (i): i is PackCartItemWithFree =>
-          isPackCartItem(i) && i.pack.id === action.pack.id,
+          isPackCartItem(i) &&
+          i.pack.id === action.pack.id &&
+          sameVariants(i.variants, variants),
       );
       if (existing) {
-        const newQty = existing.quantity + 1;
-        const requiredStock: Record<number, number> = {};
-        for (const variant of existing.variants) {
-          requiredStock[variant.product_id] =
-            (requiredStock[variant.product_id] || 0) +
-            variant.quantity * newQty;
-        }
-        for (const [productId, required] of Object.entries(requiredStock)) {
-          const product = action.pack.pack_items?.find(
-            (pi) => pi.product_id === Number(productId),
-          )?.product;
-          if (product && product.stock < required) {
-            toast.error(
-              `Stok "${product.name}" tidak mencukupi untuk paket "${action.pack.name}"`,
-            );
-            return state;
-          }
-        }
         newItems = state.items.map((i) =>
-          isPackCartItem(i) && i.pack.id === action.pack.id
-            ? { ...i, quantity: newQty }
-            : i,
+          i === existing ? { ...i, quantity: i.quantity + 1 } : i,
         );
       } else {
-        const variants = action.variants || [];
-        if (variants.length === 0) {
-          toast.error('Silakan pilih varian produk untuk paket ini');
-          return state;
-        }
-        if (variants.length > action.pack.max_items) {
-          toast.error(`Maksimal ${action.pack.max_items} item untuk paket ini`);
-          return state;
-        }
-        const requiredStock: Record<number, number> = {};
-        for (const variant of variants) {
-          requiredStock[variant.product_id] =
-            (requiredStock[variant.product_id] || 0) + variant.quantity;
-        }
-        for (const [productId, required] of Object.entries(requiredStock)) {
-          const product = action.pack.pack_items?.find(
-            (pi) => pi.product_id === Number(productId),
-          )?.product;
-          if (!product || product.stock < required) {
-            toast.error(`Stok "${product?.name || 'produk'}" tidak mencukupi`);
-            return state;
-          }
-        }
         newItems = [
           ...state.items,
           {
+            lineId: newLineId(),
             pack: action.pack,
             quantity: 1,
-            variants: variants,
+            variants,
             freeQuantity: 0,
             totalQuantity: 1,
             freeItems: [],
           },
         ];
+      }
+      const stockError = checkPackStock(newItems);
+      if (stockError) {
+        toast.error(stockError);
+        return state;
       }
       const globalFreeQty = getGlobalFreeQuantity(newItems);
       return {
@@ -238,7 +265,7 @@ function cartReducer(state: CartState, action: CartAction): CartState {
 
     case 'REMOVE_PACK': {
       newItems = state.items.filter(
-        (i) => !(isPackCartItem(i) && i.pack.id === action.packId),
+        (i) => !(isPackCartItem(i) && i.lineId === action.lineId),
       );
       const globalFreeQty = getGlobalFreeQuantity(newItems);
       return {
@@ -268,26 +295,19 @@ function cartReducer(state: CartState, action: CartAction): CartState {
     case 'SET_QTY_PACK': {
       if (action.quantity <= 0) {
         newItems = state.items.filter(
-          (i) => !(isPackCartItem(i) && i.pack.id === action.packId),
+          (i) => !(isPackCartItem(i) && i.lineId === action.lineId),
         );
       } else {
-        newItems = state.items.map((i) => {
-          if (!isPackCartItem(i) || i.pack.id !== action.packId) return i;
-          for (const variant of i.variants) {
-            const required = variant.quantity * action.quantity;
-            const product =
-              i.pack.pack_items?.find(
-                (pi) => pi.product_id === variant.product_id,
-              )?.product ?? variant.product;
-            if (product.stock < required) {
-              toast.error(
-                `Stok "${product.name}" hanya tersisa ${product.stock}`,
-              );
-              return i;
-            }
-          }
-          return { ...i, quantity: action.quantity };
-        });
+        newItems = state.items.map((i) =>
+          isPackCartItem(i) && i.lineId === action.lineId
+            ? { ...i, quantity: action.quantity }
+            : i,
+        );
+        const stockError = checkPackStock(newItems);
+        if (stockError) {
+          toast.error(stockError);
+          return state;
+        }
       }
       const globalFreeQty = getGlobalFreeQuantity(newItems);
       return {
@@ -297,29 +317,27 @@ function cartReducer(state: CartState, action: CartAction): CartState {
     }
 
     case 'SET_PACK_VARIANTS': {
-      newItems = state.items.map((i) => {
-        if (!isPackCartItem(i) || i.pack.id !== action.packId) return i;
-        const requiredStock: Record<number, number> = {};
-        for (const variant of action.variants) {
-          requiredStock[variant.product_id] =
-            (requiredStock[variant.product_id] || 0) +
-            variant.quantity * i.quantity;
-        }
-        for (const [productId, required] of Object.entries(requiredStock)) {
-          const product = i.pack.pack_items?.find(
-            (pi) => pi.product_id === Number(productId),
-          )?.product;
-          if (product && product.stock < required) {
-            toast.error(`Stok "${product.name}" tidak mencukupi`);
-            return i;
-          }
-        }
-        if (action.variants.length > i.pack.max_items) {
-          toast.error(`Maksimal ${i.pack.max_items} item untuk paket ini`);
-          return i;
-        }
-        return { ...i, variants: action.variants };
-      });
+      const target = state.items.find(
+        (i) => isPackCartItem(i) && i.lineId === action.lineId,
+      ) as PackCartItemWithFree | undefined;
+      if (!target) return state;
+      if (
+        action.variants.reduce((s, v) => s + v.quantity, 0) >
+        target.pack.max_items
+      ) {
+        toast.error(`Maksimal ${target.pack.max_items} item untuk paket ini`);
+        return state;
+      }
+      newItems = state.items.map((i) =>
+        isPackCartItem(i) && i.lineId === action.lineId
+          ? { ...i, variants: action.variants }
+          : i,
+      );
+      const stockError = checkPackStock(newItems);
+      if (stockError) {
+        toast.error(stockError);
+        return state;
+      }
       return { ...state, items: newItems };
     }
 
@@ -449,16 +467,16 @@ export function useCart() {
     dispatch({ type: 'ADD_PACK', pack, variants });
   }
 
-  function setPackVariants(packId: number, variants: PackVariant[]) {
-    dispatch({ type: 'SET_PACK_VARIANTS', packId, variants });
+  function setPackVariants(lineId: string, variants: PackVariant[]) {
+    dispatch({ type: 'SET_PACK_VARIANTS', lineId, variants });
   }
 
   function setProductQuantity(productId: number, quantity: number) {
     dispatch({ type: 'SET_QTY_PRODUCT', productId, quantity });
   }
 
-  function setPackQuantity(packId: number, quantity: number) {
-    dispatch({ type: 'SET_QTY_PACK', packId, quantity });
+  function setPackQuantity(lineId: string, quantity: number) {
+    dispatch({ type: 'SET_QTY_PACK', lineId, quantity });
   }
 
   function setFreeItems(freeItems: FreeItemSelection[]) {
@@ -487,7 +505,7 @@ export function useCart() {
     addPack,
     removeProduct: (productId: number) =>
       dispatch({ type: 'REMOVE_PRODUCT', productId }),
-    removePack: (packId: number) => dispatch({ type: 'REMOVE_PACK', packId }),
+    removePack: (lineId: string) => dispatch({ type: 'REMOVE_PACK', lineId }),
     setProductQuantity,
     setPackQuantity,
     setPackVariants,

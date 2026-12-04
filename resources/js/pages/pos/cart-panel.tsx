@@ -47,9 +47,9 @@ interface Props {
   subtotal: number;
   totalItems: number;
   onRemoveProduct: (productId: number) => void;
-  onRemovePack: (packId: number) => void;
+  onRemovePack: (lineId: string) => void;
   onSetProductQuantity: (productId: number, qty: number) => void;
-  onSetPackQuantity: (packId: number, qty: number) => void;
+  onSetPackQuantity: (lineId: string, qty: number) => void;
   onClear: () => void;
   onCheckout: () => void;
   products: Product[];
@@ -58,7 +58,7 @@ interface Props {
   onSetFreeItems: (freeItems: FreeItemSelection[]) => void;
   onAddAddon: (addon: Addon) => void;
   onRemoveAddon: (addonId: number) => void;
-  onSetPackVariants: (packId: number, variants: PackVariant[]) => void;
+  onSetPackVariants: (lineId: string, variants: PackVariant[]) => void;
 }
 
 function isCartItem(item: Props['items'][0]): item is CartItem & {
@@ -175,10 +175,12 @@ export default function CartPanel({
   const [packVariantModal, setPackVariantModal] = useState<{
     open: boolean;
     pack: any | null;
+    lineId: string | null;
     variants: PackVariant[] | null;
   }>({
     open: false,
     pack: null,
+    lineId: null,
     variants: null,
   });
   const [freeWarningOpen, setFreeWarningOpen] = useState(false);
@@ -195,19 +197,30 @@ export default function CartPanel({
     setPackVariantModal({
       open: true,
       pack: packItem.pack,
+      lineId: packItem.lineId ?? null,
       variants: variants,
     });
   }
 
   function handlePackVariantsConfirm(variants: PackVariant[]) {
-    if (packVariantModal.pack && packVariantModal.variants !== null) {
-      onSetPackVariants(packVariantModal.pack.id, variants);
+    if (packVariantModal.lineId && packVariantModal.variants !== null) {
+      onSetPackVariants(packVariantModal.lineId, variants);
     }
-    setPackVariantModal({ open: false, pack: null, variants: null });
+    setPackVariantModal({
+      open: false,
+      pack: null,
+      lineId: null,
+      variants: null,
+    });
   }
 
   function handlePackVariantsCancel() {
-    setPackVariantModal({ open: false, pack: null, variants: null });
+    setPackVariantModal({
+      open: false,
+      pack: null,
+      lineId: null,
+      variants: null,
+    });
   }
 
   function openFreeModal(item: Props['items'][0]) {
@@ -277,7 +290,7 @@ export default function CartPanel({
 
               return (
                 <div
-                  key={index}
+                  key={isPackCartItem(item) ? (item.lineId ?? index) : index}
                   className="rounded-xl border bg-background p-3 [@media(max-height:500px)]:p-2"
                 >
                   {/* Nama, harga, hapus */}
@@ -340,7 +353,7 @@ export default function CartPanel({
                         if (isCartItem(item)) {
                           onRemoveProduct(item.product.id);
                         } else {
-                          onRemovePack(item.pack.id);
+                          onRemovePack(item.lineId ?? '');
                         }
                       }}
                       className="-mt-1 -mr-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-destructive hover:bg-destructive/10 active:bg-destructive/20"
@@ -389,7 +402,7 @@ export default function CartPanel({
                         if (isCartItem(item)) {
                           onSetProductQuantity(item.product.id, qty);
                         } else {
-                          onSetPackQuantity(item.pack.id, qty);
+                          onSetPackQuantity(item.lineId ?? '', qty);
                         }
                       }}
                     />
