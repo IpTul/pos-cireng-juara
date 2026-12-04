@@ -1,10 +1,9 @@
-// resources/js/pages/pos/receipt.tsx
-
 import { Head, Link } from '@inertiajs/react';
 import { Printer, ArrowLeft, User, Award } from 'lucide-react';
 import { useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import type { Sale } from '@/types';
+import { QR_LINKTREE_SRC } from './qr-linktree';
 
 interface Props {
   sale: Sale;
@@ -153,24 +152,20 @@ export default function Receipt({ sale }: Props) {
                 <span className="rc-muted">Tunai</span>
                 <span>{rupiah(sale.cash_tendered)}</span>
               </div>
-              {/* <div className="rc-row">
+              <div className="rc-row">
                 <span className="rc-muted">Kembalian</span>
                 <span>{rupiah(sale.change_amount)}</span>
-              </div> */}
+              </div>
             </>
           )}
         </div>
 
         {/* Footer struk */}
         <div className="rc-footer rc-muted">
-          <p>Terima Kasih Ya Guys</p>
+          {/* <p>Terima Kasih Ya Guys</p> */}
           <p>IG : Cirengjuara.smd</p>
-          {/* <p>WA : 082211495774</p> */}
-          <img
-            src="https://api.qrserver.com/v1/create-qr-code/?size=120x120&data=https://linktr.ee/cirengjuara.smd"
-            alt="QR Code Linktree"
-            className="rc-qr"
-          />
+          <p>Wa : 082211495774</p>
+          {/* <img src={QR_LINKTREE_SRC} alt="QR Code Linktree" className="rc-qr" /> */}
           <div className="rc-feed" />
         </div>
       </div>
