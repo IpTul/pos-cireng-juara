@@ -153,10 +153,10 @@ export default function Receipt({ sale }: Props) {
                 <span className="rc-muted">Tunai</span>
                 <span>{rupiah(sale.cash_tendered)}</span>
               </div>
-              <div className="rc-row">
+              {/* <div className="rc-row">
                 <span className="rc-muted">Kembalian</span>
                 <span>{rupiah(sale.change_amount)}</span>
-              </div>
+              </div> */}
             </>
           )}
         </div>

@@ -68,7 +68,6 @@ export default function CheckoutDialog({
   onSuccess,
   onClose,
 }: Props) {
-  const [cashInput, setCashInput] = useState('');
   const [customerName, setCustomerName] = useState('');
   const [isQris, setIsQris] = useState(false);
   const [processing, setProcessing] = useState(false);
@@ -82,15 +81,12 @@ export default function CheckoutDialog({
   const [memberSearchLoading, setMemberSearchLoading] = useState(false);
   const [showMemberDropdown, setShowMemberDropdown] = useState(false);
 
-  const cash = parseFloat(cashInput) || 0;
-  const change = cash - subtotal;
-
   const isCustomerNameFilled = customerName.trim().length > 0;
 
-  const canSubmit =
-    isQris || isGrab || isGoFood
-      ? !processing && isCustomerNameFilled
-      : !processing && !!cashInput && cash >= subtotal && isCustomerNameFilled;
+  const isCash = !isQris && !isGrab && !isGoFood;
+
+  // Tunai: uang yang diterima otomatis sama dengan total (tanpa input manual)
+  const canSubmit = !processing && isCustomerNameFilled;
 
   const calculateEstimatedPoints = useCallback(() => {
     let points = 0;
@@ -156,7 +152,6 @@ export default function CheckoutDialog({
     setIsQris(checked);
     setError(null);
     if (checked) {
-      setCashInput('');
       setIsGrab(false);
       setIsGoFood(false);
     }
@@ -166,7 +161,6 @@ export default function CheckoutDialog({
     setIsGrab(checked);
     setError(null);
     if (checked) {
-      setCashInput('');
       setIsGoFood(false);
       setIsQris(false);
     }
@@ -176,7 +170,6 @@ export default function CheckoutDialog({
     setIsGoFood(checked);
     setError(null);
     if (checked) {
-      setCashInput('');
       setIsGrab(false);
       setIsQris(false);
     }
@@ -185,10 +178,6 @@ export default function CheckoutDialog({
   function handleCheckout() {
     if (!isCustomerNameFilled) {
       setError('Nama customer wajib diisi.');
-      return;
-    }
-    if (!isQris && !isGrab && !isGoFood && cash < subtotal) {
-      setError('Jumlah tunai kurang dari total.');
       return;
     }
     setError(null);
@@ -235,18 +224,12 @@ export default function CheckoutDialog({
             : isGoFood
               ? 'gofood'
               : 'cash',
-        cash_tendered: isQris
-          ? subtotal
-          : isGrab
-            ? subtotal
-            : isGoFood
-              ? subtotal
-              : cash,
+        // Semua metode: uang diterima = total (tunai tidak diinput manual)
+        cash_tendered: subtotal,
       },
       {
         onSuccess: () => {
           setProcessing(false);
-          setCashInput('');
           setCustomerName('');
           setIsQris(false);
           setIsGrab(false);
@@ -517,34 +500,11 @@ export default function CheckoutDialog({
             </Label>
           </div>
 
-          {/* Cash input — disembunyikan/dinonaktifkan kalau bayar QRIS */}
-          {!isQris && !isGrab && !isGoFood && (
-            <div>
-              <Label htmlFor="cash">Uang Tunai</Label>
-              <Input
-                id="cash"
-                type="number"
-                step="500"
-                min={Math.round(subtotal)}
-                placeholder="0"
-                value={cashInput}
-                onChange={(e) => {
-                  setCashInput(e.target.value);
-                  setError(null);
-                }}
-              />
-            </div>
-          )}
-
-          {/* Change — hanya relevan untuk pembayaran tunai */}
-          {!isQris && !isGrab && !isGoFood && cashInput && (
-            <div className="flex justify-between text-lg font-bold">
-              <span>Kembalian</span>
-              <span
-                className={change >= 0 ? 'text-green-600' : 'text-destructive'}
-              >
-                {formatRupiah(change)}
-              </span>
+          {/* Tunai (default): otomatis pas sesuai total */}
+          {isCash && (
+            <div className="flex items-center justify-between rounded-lg bg-muted p-3 text-sm">
+              <span className="text-muted-foreground">Total via Tunai</span>
+              <span className="font-bold">{formatRupiah(subtotal)}</span>
             </div>
           )}
 
